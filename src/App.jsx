@@ -28,7 +28,7 @@ const HUMORS = [
   { value: "cheesy",  label: "Cheesy 🧀",  color: "#FFD93D" },
   { value: "none",    label: "Sincere 💝", color: "#FF6BB5" },
 ];
-const ACCENTS = ["#FF6BB5", "#9B59FF", "#3DBEAA"];
+const ACCENTS  = ["#FF6BB5", "#9B59FF", "#3DBEAA"];
 const STARTERS = [
   "How do I flirt with more confidence? 🦋",
   "How do I keep the conversation going with my crush? 💬",
@@ -37,17 +37,24 @@ const STARTERS = [
   "What are some good openers that don't feel forced? ✨",
 ];
 
-// ── API ───────────────────────────────────────────────────────────────────────
+// ── API (calls our Vercel proxy, key never touches the browser) ───────────────
+async function callAI(body) {
+  const res = await fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`API error ${res.status}`);
+  return res.json();
+}
+
 async function genReplies(profile, crushMsg) {
   const vibe = VIBES.find(v => v.value === profile.vibe);
   const intn = INTENSITIES.find(i => i.value === profile.intensity);
   const hmr  = HUMORS.find(h => h.value === profile.humor);
-  const res  = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "claude-sonnet-4-6", max_tokens: 1000,
-      system: `You are a flirt coach generating reply options for someone with this profile:
+  const data = await callAI({
+    model: "claude-sonnet-4-6", max_tokens: 1000,
+    system: `You are a flirt coach generating reply options for someone with this profile:
 - Vibe: ${vibe?.label} — ${vibe?.desc}
 - Flirt intensity: ${intn?.label}
 - Humor: ${hmr?.label}
@@ -60,11 +67,9 @@ Keep responses short and text-natural (1–3 sentences). No asterisks or stage d
 
 Return ONLY valid JSON (no markdown fences, no preamble):
 {"responses":[{"label":"2–3 word vibe label","text":"the reply"},{"label":"...","text":"..."},{"label":"...","text":"..."}]}`,
-      messages: [{ role: "user", content: `My crush said: "${crushMsg}"` }],
-    }),
+    messages: [{ role: "user", content: `My crush said: "${crushMsg}"` }],
   });
-  const data = await res.json();
-  const raw  = data.content.map(b => b.text || "").join("").replace(/```json|```/g, "").trim();
+  const raw = data.content.map(b => b.text || "").join("").replace(/```json|```/g, "").trim();
   return JSON.parse(raw).responses;
 }
 
@@ -72,23 +77,18 @@ async function chatWithRizzy(profile, messages) {
   const vibe = VIBES.find(v => v.value === profile.vibe);
   const intn = INTENSITIES.find(i => i.value === profile.intensity);
   const hmr  = HUMORS.find(h => h.value === profile.humor);
-  const res  = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "claude-sonnet-4-6", max_tokens: 1000,
-      system: `You are Rizzy — a warm, fun, and supportive flirt coach who feels like a wise bestie. You live inside Rizz Lab, an app that helps shy and nervous people build confidence in flirting and dating.
+  const data = await callAI({
+    model: "claude-sonnet-4-6", max_tokens: 1000,
+    system: `You are Rizzy — a warm, fun, and supportive flirt coach who feels like a wise bestie. You live inside Rizz Lab, an app that helps shy and nervous people build confidence in flirting and dating.
 
 The person you're talking to has this personality:
 - Vibe: ${vibe?.label} — ${vibe?.desc}
 - Flirt intensity preference: ${intn?.label}
 - Humor style: ${hmr?.label}
 
-Give advice that fits WHO THEY ARE. Don't tell a shy person to just "be bold" — help them be the most confident version of their shy, sweet self. Be warm, encouraging, specific, and real. Keep it conversational and not too long (2–4 short paragraphs max). Use emojis sparingly. Never be preachy. You're their hype person who also genuinely understands human connection.`,
-      messages,
-    }),
+Give advice that fits WHO THEY ARE. Don't tell a shy person to just "be bold" — help them be the most confident version of their shy, sweet self. Be warm, encouraging, specific, and real. Keep it conversational and not too long (2–4 short paragraphs max). Use emojis sparingly. Never be preachy.`,
+    messages,
   });
-  const data = await res.json();
   return data.content.map(b => b.text || "").join("");
 }
 
@@ -178,19 +178,17 @@ export default function RizzLab() {
 
   // ── Boot ──────────────────────────────────────────────────────────────────
   useEffect(() => {
-    (async () => {
-      try {
-        const p = await window.storage.get(PROFILES_KEY);
-        if (p) {
-          const loaded = JSON.parse(p.value);
-          setProfiles(loaded.map(x => x.id ? x : { ...x, id: uid() }));
-        }
-        const t = await window.storage.get(THREADS_KEY);
-        if (t) setThreads(JSON.parse(t.value));
-      } catch {}
-      setReady(true);
-      setView("landing");
-    })();
+    try {
+      const pRaw = localStorage.getItem(PROFILES_KEY);
+      if (pRaw) {
+        const loaded = JSON.parse(pRaw);
+        setProfiles(loaded.map(x => x.id ? x : { ...x, id: uid() }));
+      }
+      const tRaw = localStorage.getItem(THREADS_KEY);
+      if (tRaw) setThreads(JSON.parse(tRaw));
+    } catch {}
+    setReady(true);
+    setView("landing");
   }, []);
 
   // ── Chat scroll ───────────────────────────────────────────────────────────
@@ -199,21 +197,21 @@ export default function RizzLab() {
   }, [chatMsgs]);
 
   // ── Persist ───────────────────────────────────────────────────────────────
-  const saveProfiles = async u => { setProfiles(u); try { await window.storage.set(PROFILES_KEY, JSON.stringify(u)); } catch {} };
-  const saveThreads  = async u => { setThreads(u);  try { await window.storage.set(THREADS_KEY,  JSON.stringify(u)); } catch {} };
+  const saveProfiles = u => { setProfiles(u); try { localStorage.setItem(PROFILES_KEY, JSON.stringify(u)); } catch {} };
+  const saveThreads  = u => { setThreads(u);  try { localStorage.setItem(THREADS_KEY,  JSON.stringify(u)); } catch {} };
 
   // ── Profile ops ───────────────────────────────────────────────────────────
-  const doSaveProfile = async () => {
+  const doSaveProfile = () => {
     if (!form.name.trim()) return;
     const p = { ...form, name: form.name.trim(), id: editIdx !== null ? profiles[editIdx].id : uid() };
-    await saveProfiles(editIdx !== null ? profiles.map((x, i) => i === editIdx ? p : x) : [...profiles, p]);
+    saveProfiles(editIdx !== null ? profiles.map((x, i) => i === editIdx ? p : x) : [...profiles, p]);
     setEditIdx(null); setView("home");
   };
-  const doDeleteProfile = async i => {
+  const doDeleteProfile = i => {
     const pid = profiles[i].id;
     const ut = { ...threads }; delete ut[pid];
-    await saveProfiles(profiles.filter((_, idx) => idx !== i));
-    await saveThreads(ut);
+    saveProfiles(profiles.filter((_, idx) => idx !== i));
+    saveThreads(ut);
   };
   const openEdit   = i => { setEditIdx(i); setForm({ ...profiles[i] }); setView("form"); };
   const openCreate = () => { setEditIdx(null); setForm({ name: "", vibe: "shy", intensity: "subtle", humor: "playful" }); setView("form"); };
@@ -230,16 +228,16 @@ export default function RizzLab() {
     try { setReplies(await genReplies(active, crushMsg)); } catch (e) { console.error(e); }
     setRL(false);
   };
-  const doSaveThread = async () => {
+  const doSaveThread = () => {
     if (!active || !replies) return;
     const pid = active.id;
     const t = { id: uid(), date: new Date().toISOString(), crushMsg, responses: replies };
-    const updated = { ...threads, [pid]: [t, ...(threads[pid] || [])] };
-    await saveThreads(updated); setSaved(true); setTimeout(() => setSaved(false), 2500);
+    saveThreads({ ...threads, [pid]: [t, ...(threads[pid] || [])] });
+    setSaved(true); setTimeout(() => setSaved(false), 2500);
   };
-  const doDeleteThread = async tid => {
+  const doDeleteThread = tid => {
     const pid = active.id;
-    await saveThreads({ ...threads, [pid]: (threads[pid] || []).filter(t => t.id !== tid) });
+    saveThreads({ ...threads, [pid]: (threads[pid] || []).filter(t => t.id !== tid) });
     if (expanded === tid) setExpanded(null);
   };
 
@@ -261,9 +259,9 @@ export default function RizzLab() {
 
   // ── Shared styles ─────────────────────────────────────────────────────────
   const S = {
-    shell: { minHeight: "100vh", background: "linear-gradient(160deg, #FFF0F7 0%, #F2EEFF 45%, #FFF8EC 100%)", fontFamily: "'DM Sans', system-ui, sans-serif", paddingBottom: 60, color: "#1A1A2E" },
-    hdr:   { background: "linear-gradient(135deg, #FF6BB5 0%, #9B59FF 100%)", color: "white", boxShadow: "0 8px 32px rgba(155,89,255,0.25)" },
-    wrap:  { padding: "20px 16px" },
+    shell:     { minHeight: "100vh", background: "linear-gradient(160deg, #FFF0F7 0%, #F2EEFF 45%, #FFF8EC 100%)", fontFamily: "'DM Sans', system-ui, sans-serif", paddingBottom: 60, color: "#1A1A2E" },
+    hdr:       { background: "linear-gradient(135deg, #FF6BB5 0%, #9B59FF 100%)", color: "white", boxShadow: "0 8px 32px rgba(155,89,255,0.25)" },
+    wrap:      { padding: "20px 16px" },
     inputBase: { width: "100%", border: "2px solid #EBEBEB", borderRadius: 14, padding: "13px 16px", fontSize: 15, fontFamily: "inherit", outline: "none", color: "#1A1A2E", boxSizing: "border-box" },
   };
 
@@ -291,21 +289,14 @@ export default function RizzLab() {
     ];
     return (
       <div style={{ ...S.shell, paddingBottom: 0 }}>
-        {/* Hero */}
         <div style={{ ...S.hdr, padding: "60px 24px 72px", textAlign: "center", position: "relative", overflow: "hidden" }}>
           <div style={{ position: "absolute", top: -50, right: -50, width: 180, height: 180, borderRadius: "50%", background: "rgba(255,255,255,0.09)" }} />
           <div style={{ position: "absolute", bottom: -30, left: -30, width: 130, height: 130, borderRadius: "50%", background: "rgba(255,255,255,0.07)" }} />
           <div style={{ fontSize: 60, marginBottom: 10 }}>💘</div>
           <h1 style={{ fontSize: 46, fontWeight: 900, margin: "0 0 12px", letterSpacing: "-0.03em" }}>Rizz Lab</h1>
-          <p style={{ fontSize: 18, opacity: 0.92, margin: "0 0 8px", fontWeight: 500 }}>
-            Because your crush deserves a real reply.
-          </p>
-          <p style={{ fontSize: 14, opacity: 0.75, margin: 0, lineHeight: 1.6 }}>
-            AI flirt coaching that actually sounds like <em>you</em>
-          </p>
+          <p style={{ fontSize: 18, opacity: 0.92, margin: "0 0 8px", fontWeight: 500 }}>Because your crush deserves a real reply.</p>
+          <p style={{ fontSize: 14, opacity: 0.75, margin: 0, lineHeight: 1.6 }}>AI flirt coaching that actually sounds like <em>you</em></p>
         </div>
-
-        {/* Features */}
         <div style={{ padding: "36px 16px 0" }}>
           <div style={{ fontWeight: 900, fontSize: 22, textAlign: "center", marginBottom: 20 }}>What's inside 🎁</div>
           {features.map((f, i) => (
@@ -318,21 +309,15 @@ export default function RizzLab() {
             </Card>
           ))}
         </div>
-
-        {/* How it works */}
         <div style={{ padding: "24px 16px 0" }}>
           <div style={{ fontWeight: 900, fontSize: 22, textAlign: "center", marginBottom: 20 }}>How it works ✨</div>
           {steps.map((s, i) => (
             <div key={i} style={{ display: "flex", gap: 14, alignItems: "flex-start", marginBottom: 18 }}>
-              <div style={{ width: 44, height: 44, borderRadius: 14, flexShrink: 0, background: "linear-gradient(135deg, #FF6BB5, #9B59FF)", color: "white", fontWeight: 900, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                {s.n}
-              </div>
+              <div style={{ width: 44, height: 44, borderRadius: 14, flexShrink: 0, background: "linear-gradient(135deg, #FF6BB5, #9B59FF)", color: "white", fontWeight: 900, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center" }}>{s.n}</div>
               <div style={{ paddingTop: 10, fontSize: 15, color: "#444", lineHeight: 1.6 }}>{s.t}</div>
             </div>
           ))}
         </div>
-
-        {/* CTA */}
         <div style={{ padding: "28px 16px 64px" }}>
           <PrimaryBtn onClick={() => profiles.length > 0 ? setView("home") : openCreate()}>
             {profiles.length > 0 ? "Jump back in →" : "Let's gooo 🚀"}
@@ -353,9 +338,7 @@ export default function RizzLab() {
       <div style={S.shell}>
         <div style={{ ...S.hdr, padding: "24px 20px 32px" }}>
           <BackBtn onClick={() => setView(profiles.length === 0 ? "landing" : "home")} />
-          <div style={{ fontSize: 28, fontWeight: 900, letterSpacing: "-0.02em" }}>
-            {editIdx !== null ? "✏️ Edit Profile" : "✨ New Profile"}
-          </div>
+          <div style={{ fontSize: 28, fontWeight: 900, letterSpacing: "-0.02em" }}>{editIdx !== null ? "✏️ Edit Profile" : "✨ New Profile"}</div>
           <div style={{ fontSize: 14, opacity: 0.85, marginTop: 4 }}>Who's looking for their rizz today?</div>
         </div>
         <div style={S.wrap}>
@@ -369,9 +352,7 @@ export default function RizzLab() {
           <Card>
             <SLabel>Personality vibe 💫</SLabel>
             <PillGroup options={VIBES} value={form.vibe} onChange={v => setForm(f => ({ ...f, vibe: v }))} />
-            <div style={{ marginTop: 10, fontSize: 13, color: "#AAA", fontStyle: "italic" }}>
-              {VIBES.find(v => v.value === form.vibe)?.desc}
-            </div>
+            <div style={{ marginTop: 10, fontSize: 13, color: "#AAA", fontStyle: "italic" }}>{VIBES.find(v => v.value === form.vibe)?.desc}</div>
           </Card>
           <Card>
             <SLabel>Flirt intensity</SLabel>
@@ -409,9 +390,7 @@ export default function RizzLab() {
             <Card style={{ textAlign: "center", padding: "48px 24px" }}>
               <div style={{ fontSize: 64, marginBottom: 16 }}>🫣</div>
               <div style={{ fontWeight: 900, fontSize: 22, marginBottom: 8 }}>No profiles yet!</div>
-              <div style={{ color: "#AAA", fontSize: 15, lineHeight: 1.6, marginBottom: 28 }}>
-                Create a profile so every suggestion is matched to your actual vibe. ✨
-              </div>
+              <div style={{ color: "#AAA", fontSize: 15, lineHeight: 1.6, marginBottom: 28 }}>Create a profile so every suggestion is matched to your actual vibe. ✨</div>
               <PrimaryBtn onClick={openCreate}>Create My Profile 🚀</PrimaryBtn>
             </Card>
           ) : (
@@ -433,9 +412,7 @@ export default function RizzLab() {
                           {tc > 0 && <Tag label={`${tc} saved`} color="#9B59FF" bg="#F3EEFF" />}
                         </div>
                       </div>
-                      <button onClick={() => doDeleteProfile(i)} style={{ background: "#FFF0F0", border: "none", color: "#FF5252", borderRadius: 99, padding: "8px 12px", fontSize: 15, cursor: "pointer", flexShrink: 0 }}>
-                        🗑️
-                      </button>
+                      <button onClick={() => doDeleteProfile(i)} style={{ background: "#FFF0F0", border: "none", color: "#FF5252", borderRadius: 99, padding: "8px 12px", fontSize: 15, cursor: "pointer", flexShrink: 0 }}>🗑️</button>
                     </div>
                     <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
                       <button onClick={() => openCoach(p)} style={{ flex: 2, background: "linear-gradient(135deg, #FF6BB5 0%, #9B59FF 100%)", color: "white", border: "none", borderRadius: 99, padding: "13px", fontWeight: 800, fontSize: 15, cursor: "pointer", boxShadow: "0 4px 14px rgba(155,89,255,0.3)", fontFamily: "inherit" }}>
@@ -460,11 +437,11 @@ export default function RizzLab() {
 
   // ── Coach ─────────────────────────────────────────────────────────────────
   if (view === "coach") {
-    const vibe     = VIBES.find(v => v.value === active?.vibe);
-    const intn     = INTENSITIES.find(i => i.value === active?.intensity);
-    const hmr      = HUMORS.find(h => h.value === active?.humor);
-    const myT      = threads[active?.id] || [];
-    const TABS     = [
+    const vibe = VIBES.find(v => v.value === active?.vibe);
+    const intn = INTENSITIES.find(i => i.value === active?.intensity);
+    const hmr  = HUMORS.find(h => h.value === active?.humor);
+    const myT  = threads[active?.id] || [];
+    const TABS = [
       { id: "reply",   label: "💌 Reply" },
       { id: "advice",  label: "🧠 Advice" },
       { id: "threads", label: `📂 Saved${myT.length > 0 ? ` (${myT.length})` : ""}` },
@@ -472,11 +449,9 @@ export default function RizzLab() {
 
     return (
       <div style={{ ...S.shell, paddingBottom: tab === "advice" ? 0 : 60 }}>
-        {/* ── Header ── */}
         <div style={{ ...S.hdr, padding: "24px 20px 0" }}>
           <BackBtn onClick={() => setView("home")} />
           <div style={{ fontSize: 26, fontWeight: 900, letterSpacing: "-0.02em", marginBottom: 14 }}>💌 Flirt Coach</div>
-          {/* Profile chip */}
           <div style={{ background: "rgba(255,255,255,0.18)", borderRadius: 14, padding: "12px 16px", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
             <span style={{ fontWeight: 800, fontSize: 15 }}>{active?.name}</span>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -485,29 +460,20 @@ export default function RizzLab() {
               <Tag label={hmr?.label}  color="white" bg="rgba(255,255,255,0.25)" />
             </div>
           </div>
-          {/* Tab bar */}
           <div style={{ display: "flex", gap: 4, background: "rgba(0,0,0,0.18)", borderRadius: 14, padding: 5 }}>
             {TABS.map(t => (
-              <button key={t.id} onClick={() => setTab(t.id)} style={{
-                flex: 1, padding: "10px 6px", borderRadius: 10, border: "none",
-                fontFamily: "inherit", fontWeight: 700, fontSize: 13, cursor: "pointer", transition: "all 0.2s",
-                background: tab === t.id ? "white" : "transparent",
-                color: tab === t.id ? "#9B59FF" : "rgba(255,255,255,0.8)",
-                boxShadow: tab === t.id ? "0 2px 8px rgba(0,0,0,0.15)" : "none",
-              }}>
+              <button key={t.id} onClick={() => setTab(t.id)} style={{ flex: 1, padding: "10px 6px", borderRadius: 10, border: "none", fontFamily: "inherit", fontWeight: 700, fontSize: 13, cursor: "pointer", transition: "all 0.2s", background: tab === t.id ? "white" : "transparent", color: tab === t.id ? "#9B59FF" : "rgba(255,255,255,0.8)", boxShadow: tab === t.id ? "0 2px 8px rgba(0,0,0,0.15)" : "none" }}>
                 {t.label}
               </button>
             ))}
           </div>
         </div>
 
-        {/* ─────────────────── REPLY TAB ─────────────────── */}
         {tab === "reply" && (
           <div style={S.wrap}>
             <Card>
               <SLabel>What did your crush say? 👀</SLabel>
-              <textarea value={crushMsg} onChange={e => setCrush(e.target.value)}
-                placeholder="Paste or type their message here…" rows={4}
+              <textarea value={crushMsg} onChange={e => setCrush(e.target.value)} placeholder="Paste or type their message here…" rows={4}
                 style={{ ...S.inputBase, resize: "none", lineHeight: 1.6 }}
                 onFocus={e => e.target.style.borderColor = "#FF6BB5"}
                 onBlur={e => e.target.style.borderColor = "#EBEBEB"} />
@@ -515,7 +481,6 @@ export default function RizzLab() {
                 {rLoading ? "Cooking up lines… 🍳" : "Generate Responses ✨"}
               </PrimaryBtn>
             </Card>
-
             {rLoading && (
               <Card style={{ textAlign: "center", padding: "40px 20px" }}>
                 <div style={{ fontSize: 44, marginBottom: 12 }}>💭</div>
@@ -523,7 +488,6 @@ export default function RizzLab() {
                 <div style={{ color: "#BBB", fontSize: 13, marginTop: 6 }}>Crafting something perfect for {active?.name}</div>
               </Card>
             )}
-
             {replies && !rLoading && (
               <>
                 <div style={{ fontWeight: 900, fontSize: 18, marginBottom: 14, textAlign: "center" }}>Pick your vibe 👇</div>
@@ -533,16 +497,14 @@ export default function RizzLab() {
                     <div key={i} style={{ background: "white", borderRadius: 22, border: `2px solid ${ac}`, padding: "20px", marginBottom: 12, boxShadow: `0 4px 20px ${ac}18` }}>
                       <div style={{ fontWeight: 800, fontSize: 11, color: ac, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 10 }}>{r.label}</div>
                       <div style={{ fontSize: 16, color: "#1A1A2E", lineHeight: 1.6, marginBottom: 16 }}>{r.text}</div>
-                      <button onClick={() => { navigator.clipboard.writeText(r.text).catch(()=>{}); setCopied(i); setTimeout(() => setCopied(null), 2000); }} style={{ background: copied === i ? "#22C55E" : ac, color: "white", border: "none", borderRadius: 99, padding: "10px 22px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit", transition: "background 0.2s" }}>
+                      <button onClick={() => { navigator.clipboard.writeText(r.text).catch(() => {}); setCopied(i); setTimeout(() => setCopied(null), 2000); }} style={{ background: copied === i ? "#22C55E" : ac, color: "white", border: "none", borderRadius: 99, padding: "10px 22px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit", transition: "background 0.2s" }}>
                         {copied === i ? "Copied! ✓" : "Copy 📋"}
                       </button>
                     </div>
                   );
                 })}
                 <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-                  <button onClick={generate} style={{ flex: 1, background: "white", color: "#9B59FF", border: "2px solid #9B59FF", borderRadius: 99, padding: "13px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>
-                    Regenerate 🔄
-                  </button>
+                  <button onClick={generate} style={{ flex: 1, background: "white", color: "#9B59FF", border: "2px solid #9B59FF", borderRadius: 99, padding: "13px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>Regenerate 🔄</button>
                   <button onClick={doSaveThread} style={{ flex: 1, background: saved ? "#22C55E" : "linear-gradient(135deg, #FF6BB5, #9B59FF)", color: "white", border: "none", borderRadius: 99, padding: "13px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit", transition: "background 0.3s" }}>
                     {saved ? "Saved! 💾✓" : "Save Thread 💾"}
                   </button>
@@ -552,19 +514,15 @@ export default function RizzLab() {
           </div>
         )}
 
-        {/* ─────────────────── ADVICE TAB ─────────────────── */}
         {tab === "advice" && (
           <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 248px)", minHeight: 400 }}>
-            {/* Messages */}
             <div style={{ flex: 1, overflowY: "auto", padding: "20px 16px 10px" }}>
               {chatMsgs.length === 0 && (
                 <div>
                   <div style={{ textAlign: "center", marginBottom: 28 }}>
                     <div style={{ fontSize: 52, marginBottom: 10 }}>🧠</div>
                     <div style={{ fontWeight: 800, fontSize: 19, marginBottom: 6 }}>Hey, I'm Rizzy!</div>
-                    <div style={{ color: "#888", fontSize: 14, lineHeight: 1.7, maxWidth: 280, margin: "0 auto" }}>
-                      Your personal flirt coach. Ask me anything about dating, confidence, or what to do next.
-                    </div>
+                    <div style={{ color: "#888", fontSize: 14, lineHeight: 1.7, maxWidth: 280, margin: "0 auto" }}>Your personal flirt coach. Ask me anything about dating, confidence, or what to do next.</div>
                   </div>
                   <div style={{ fontWeight: 700, fontSize: 12, color: "#CCC", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 10 }}>Try asking…</div>
                   {STARTERS.map((q, i) => (
@@ -574,45 +532,27 @@ export default function RizzLab() {
                   ))}
                 </div>
               )}
-
               {chatMsgs.map((m, i) => {
                 const isU = m.role === "user";
                 return (
                   <div key={i} style={{ display: "flex", justifyContent: isU ? "flex-end" : "flex-start", marginBottom: 12, gap: 8, alignItems: "flex-end" }}>
-                    {!isU && (
-                      <div style={{ width: 32, height: 32, borderRadius: "50%", flexShrink: 0, background: "linear-gradient(135deg, #FF6BB5, #9B59FF)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>
-                        💘
-                      </div>
-                    )}
-                    <div style={{
-                      maxWidth: "78%",
-                      background: isU ? "linear-gradient(135deg, #FF6BB5, #9B59FF)" : "white",
-                      color: isU ? "white" : "#1A1A2E",
-                      borderRadius: isU ? "20px 20px 4px 20px" : "20px 20px 20px 4px",
-                      padding: "12px 16px", fontSize: 15, lineHeight: 1.65,
-                      boxShadow: isU ? "0 4px 14px rgba(155,89,255,0.25)" : "0 2px 10px rgba(0,0,0,0.07)",
-                      whiteSpace: "pre-wrap",
-                    }}>
+                    {!isU && <div style={{ width: 32, height: 32, borderRadius: "50%", flexShrink: 0, background: "linear-gradient(135deg, #FF6BB5, #9B59FF)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>💘</div>}
+                    <div style={{ maxWidth: "78%", background: isU ? "linear-gradient(135deg, #FF6BB5, #9B59FF)" : "white", color: isU ? "white" : "#1A1A2E", borderRadius: isU ? "20px 20px 4px 20px" : "20px 20px 20px 4px", padding: "12px 16px", fontSize: 15, lineHeight: 1.65, boxShadow: isU ? "0 4px 14px rgba(155,89,255,0.25)" : "0 2px 10px rgba(0,0,0,0.07)", whiteSpace: "pre-wrap" }}>
                       {m.content}
                     </div>
                   </div>
                 );
               })}
-
               {chatLoad && (
                 <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 12 }}>
                   <div style={{ width: 32, height: 32, borderRadius: "50%", background: "linear-gradient(135deg, #FF6BB5, #9B59FF)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>💘</div>
                   <div style={{ background: "white", borderRadius: "20px 20px 20px 4px", padding: "14px 18px", boxShadow: "0 2px 10px rgba(0,0,0,0.07)", display: "flex", gap: 5, alignItems: "center" }}>
-                    {[0, 1, 2].map(j => (
-                      <div key={j} style={{ width: 8, height: 8, borderRadius: "50%", background: "#D0B0FF", animationName: "bounceDot", animationDuration: "1.2s", animationDelay: `${j * 0.2}s`, animationIterationCount: "infinite", animationTimingFunction: "ease-in-out" }} />
-                    ))}
+                    {[0, 1, 2].map(j => <div key={j} style={{ width: 8, height: 8, borderRadius: "50%", background: "#D0B0FF", animationName: "bounceDot", animationDuration: "1.2s", animationDelay: `${j * 0.2}s`, animationIterationCount: "infinite", animationTimingFunction: "ease-in-out" }} />)}
                   </div>
                 </div>
               )}
               <div ref={chatRef} />
             </div>
-
-            {/* Input */}
             <div style={{ padding: "12px 16px 20px", background: "white", borderTop: "1px solid #F0F0F0", display: "flex", gap: 10, alignItems: "flex-end" }}>
               <textarea value={chatIn} onChange={e => setChatIn(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }}
@@ -620,53 +560,37 @@ export default function RizzLab() {
                 style={{ ...S.inputBase, resize: "none", lineHeight: 1.5 }}
                 onFocus={e => e.target.style.borderColor = "#9B59FF"}
                 onBlur={e => e.target.style.borderColor = "#EBEBEB"} />
-              <button onClick={() => sendChat()} disabled={!chatIn.trim() || chatLoad} style={{ width: 46, height: 46, borderRadius: 14, flexShrink: 0, border: "none", fontSize: 20, display: "flex", alignItems: "center", justifyContent: "center", cursor: !chatIn.trim() || chatLoad ? "not-allowed" : "pointer", background: !chatIn.trim() || chatLoad ? "#E0E0E0" : "linear-gradient(135deg, #FF6BB5, #9B59FF)", color: "white", boxShadow: !chatIn.trim() || chatLoad ? "none" : "0 4px 12px rgba(155,89,255,0.3)", transition: "all 0.2s" }}>
-                ↑
-              </button>
+              <button onClick={() => sendChat()} disabled={!chatIn.trim() || chatLoad} style={{ width: 46, height: 46, borderRadius: 14, flexShrink: 0, border: "none", fontSize: 20, display: "flex", alignItems: "center", justifyContent: "center", cursor: !chatIn.trim() || chatLoad ? "not-allowed" : "pointer", background: !chatIn.trim() || chatLoad ? "#E0E0E0" : "linear-gradient(135deg, #FF6BB5, #9B59FF)", color: "white", transition: "all 0.2s" }}>↑</button>
             </div>
           </div>
         )}
 
-        {/* ─────────────────── THREADS TAB ─────────────────── */}
         {tab === "threads" && (
           <div style={S.wrap}>
             {myT.length === 0 ? (
               <Card style={{ textAlign: "center", padding: "48px 24px" }}>
                 <div style={{ fontSize: 56, marginBottom: 16 }}>📂</div>
                 <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 8 }}>No saved threads yet</div>
-                <div style={{ color: "#AAA", fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
-                  Generate replies and tap "Save Thread" to keep a record here.
-                </div>
+                <div style={{ color: "#AAA", fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>Generate replies and tap "Save Thread" to keep a record here.</div>
                 <button onClick={() => setTab("reply")} style={{ background: "linear-gradient(135deg, #FF6BB5, #9B59FF)", color: "white", border: "none", borderRadius: 99, padding: "12px 28px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>
                   Generate some replies 💌
                 </button>
               </Card>
             ) : (
               <>
-                <div style={{ fontWeight: 900, fontSize: 18, marginBottom: 14 }}>
-                  {active?.name}'s saved threads 📂
-                </div>
+                <div style={{ fontWeight: 900, fontSize: 18, marginBottom: 14 }}>{active?.name}'s saved threads 📂</div>
                 {myT.map(thread => {
                   const isOpen = expanded === thread.id;
                   return (
                     <Card key={thread.id} style={{ padding: "16px 18px" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                         <button onClick={() => setExpanded(isOpen ? null : thread.id)} style={{ flex: 1, background: "none", border: "none", textAlign: "left", cursor: "pointer", padding: 0, fontFamily: "inherit" }}>
-                          <div style={{ fontSize: 12, color: "#BBB", fontWeight: 600, marginBottom: 5 }}>
-                            {fmtDate(thread.date)} · {thread.responses.length} options
-                          </div>
-                          <div style={{ fontWeight: 700, fontSize: 15, color: "#444", lineHeight: 1.4, marginBottom: 6 }}>
-                            "{truncate(thread.crushMsg)}"
-                          </div>
-                          <div style={{ fontSize: 12, color: "#9B59FF", fontWeight: 700 }}>
-                            {isOpen ? "▲ Collapse" : "▼ View responses"}
-                          </div>
+                          <div style={{ fontSize: 12, color: "#BBB", fontWeight: 600, marginBottom: 5 }}>{fmtDate(thread.date)} · {thread.responses.length} options</div>
+                          <div style={{ fontWeight: 700, fontSize: 15, color: "#444", lineHeight: 1.4, marginBottom: 6 }}>"{truncate(thread.crushMsg)}"</div>
+                          <div style={{ fontSize: 12, color: "#9B59FF", fontWeight: 700 }}>{isOpen ? "▲ Collapse" : "▼ View responses"}</div>
                         </button>
-                        <button onClick={() => doDeleteThread(thread.id)} style={{ background: "#FFF0F0", border: "none", color: "#FF5252", borderRadius: 99, padding: "6px 10px", fontSize: 14, cursor: "pointer", flexShrink: 0 }}>
-                          🗑️
-                        </button>
+                        <button onClick={() => doDeleteThread(thread.id)} style={{ background: "#FFF0F0", border: "none", color: "#FF5252", borderRadius: 99, padding: "6px 10px", fontSize: 14, cursor: "pointer", flexShrink: 0 }}>🗑️</button>
                       </div>
-
                       {isOpen && (
                         <div style={{ marginTop: 16, borderTop: "1px solid #F0F0F0", paddingTop: 16 }}>
                           {thread.responses.map((r, i) => {
@@ -676,7 +600,7 @@ export default function RizzLab() {
                               <div key={i} style={{ background: `${ac}0A`, borderLeft: `3px solid ${ac}`, borderRadius: "0 12px 12px 0", padding: "12px 14px", marginBottom: 10 }}>
                                 <div style={{ fontWeight: 800, fontSize: 11, color: ac, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>{r.label}</div>
                                 <div style={{ fontSize: 14, color: "#333", lineHeight: 1.5, marginBottom: 10 }}>{r.text}</div>
-                                <button onClick={() => { navigator.clipboard.writeText(r.text).catch(()=>{}); setCopied(ck); setTimeout(() => setCopied(null), 2000); }} style={{ background: copied === ck ? "#22C55E" : ac, color: "white", border: "none", borderRadius: 99, padding: "7px 16px", fontWeight: 700, fontSize: 12, cursor: "pointer", fontFamily: "inherit", transition: "background 0.2s" }}>
+                                <button onClick={() => { navigator.clipboard.writeText(r.text).catch(() => {}); setCopied(ck); setTimeout(() => setCopied(null), 2000); }} style={{ background: copied === ck ? "#22C55E" : ac, color: "white", border: "none", borderRadius: 99, padding: "7px 16px", fontWeight: 700, fontSize: 12, cursor: "pointer", fontFamily: "inherit", transition: "background 0.2s" }}>
                                   {copied === ck ? "Copied! ✓" : "Copy 📋"}
                                 </button>
                               </div>
@@ -692,12 +616,7 @@ export default function RizzLab() {
           </div>
         )}
 
-        <style>{`
-          @keyframes bounceDot {
-            0%, 60%, 100% { transform: translateY(0); }
-            30% { transform: translateY(-7px); }
-          }
-        `}</style>
+        <style>{`@keyframes bounceDot { 0%,60%,100%{transform:translateY(0)} 30%{transform:translateY(-7px)} }`}</style>
       </div>
     );
   }
